@@ -694,6 +694,7 @@ input[type=text],select{font:inherit;width:100%;min-height:46px;padding:6px 12px
 .check input{width:22px;height:22px;accent-color:var(--deep);flex:none}
 #sum{font-size:20px;font-weight:700;margin:22px 0 0}
 #msg{margin:10px 0 0;padding:10px 14px;border-radius:8px;background:#fff3cf;color:#3d2f00}
+.warnbox{margin:0 0 14px;padding:12px 14px;border-radius:8px;background:#ffe3d8;color:#8a2408;font-weight:700}
 #msg:empty{display:none}
 h2{font-size:22px;margin:32px 0 4px;padding-bottom:6px;border-bottom:3px solid var(--deep)}
 .stop{padding:16px 0;border-bottom:1px solid var(--line)}
@@ -727,6 +728,7 @@ footer{color:var(--mute);font-size:14px;margin-top:36px}
 <body>
 <header><h1>旅行照片地圖</h1><p>選照片，讀出拍攝座標，做成一個 KMZ 地圖檔。</p></header>
 <main>
+<p id="inapp" class="warnbox" hidden>這個畫面不能存檔。請先點右上角的指南針圖示，用 Safari 開啟這個網頁，再選照片。</p>
 <div id="drop">
   <button class="main" id="pick">選擇照片</button>
   <p id="dropText">可以一次選很多張 JPG，電腦上也可以直接把照片拖進來。照片只在這台裝置上處理，不會上傳，原始檔也不會更動。</p>
@@ -743,7 +745,7 @@ footer{color:var(--mute);font-size:14px;margin-top:36px}
   </div>
   <div id="list"></div>
 </div>
-<footer>行政區界線：內政部資料（taiwan-atlas，MIT）。國外城市：Natural Earth。景點名稱：中文維基百科。讀取座標：exifr（MIT）。地圖元件：Leaflet（BSD-2）。</footer>
+<footer>版本 1151229-4。行政區界線：內政部資料（taiwan-atlas，MIT）。國外城市：Natural Earth。景點名稱：中文維基百科。讀取座標：exifr（MIT）。地圖元件：Leaflet（BSD-2）。</footer>
 </main>
 <div id="bar" hidden><p id="fname"></p><button class="go" id="make">製作 KMZ</button></div>
 <dialog id="dlg" aria-label="單張照片">
@@ -756,6 +758,13 @@ footer{color:var(--mute);font-size:14px;margin-top:36px}
   <p class="note" style="margin-top:10px">也可以貼上座標：在 Google 地圖對正確地點按右鍵（手機是長按），複製座標後貼到上面。 <a id="dMap" target="_blank" rel="noopener">在 Google 地圖查看</a></p>
   <p class="note" id="dErr" role="alert" style="color:#a52a08"></p>
   <div class="row"><button class="main" id="dSave">儲存</button><button id="dClose">取消</button><button id="dDel" style="margin-left:auto;border-color:#a52a08;color:#a52a08">移除這張</button></div>
+</dialog>
+<dialog id="out" aria-labelledby="oHead">
+  <h2 id="oHead" style="margin-top:0">KMZ 做好了，還沒存檔</h2>
+  <p id="oName" style="overflow-wrap:anywhere"></p>
+  <p id="oText"></p>
+  <div class="row"><button class="go" id="oShare">儲存或分享</button><button id="oDown">改用下載</button><button id="oClose">關閉</button></div>
+  <p id="oMsg" role="status"></p>
 </dialog>
 <script>/*! exifr 7.1.3
 MIT License
@@ -914,7 +923,8 @@ function rocDate(){const p=photos.find(p=>p.pos&&p.time!=null)||photos.find(p=>p
   if(p){const t=new Date(p.time);y=t.getUTCFullYear();m=t.getUTCMonth()+1;d=t.getUTCDate()}else{const t=new Date();y=t.getFullYear();m=t.getMonth()+1;d=t.getDate()}
   return y>1911?`${y-1911}${pad(m)}${pad(d)}`:`${y}${pad(m)}${pad(d)}`}
 function defaultTrip(){const n={};stops.forEach(s=>{const c=place(s.pos).city;if(c)n[c]=(n[c]||0)+s.photos.length});const t=Object.entries(n).sort((a,b)=>b[1]-a[1])[0];return(t?t[0]:'')+'旅行'}
-const fileName=()=>rocDate()+($('trip').value.trim()||'旅行').replace(/[\\/:*?"<>|\u0000-\u001f]/g,'')+'.kmz';
+const ROC=/^1\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)/; // 名稱開頭已有民國日期就不再加
+const fileName=()=>(ROC.test($('trip').value.trim())?'':rocDate())+($('trip').value.trim()||'旅行').replace(/[\\/:*?"<>|\u0000-\u001f]/g,'')+'.kmz';
 const el=(t,a={},...k)=>{const e=document.createElement(t);for(const[n,v]of Object.entries(a))n in e?e[n]=v:e.setAttribute(n,v);e.append(...k);return e};
 const say=t=>{$('msg').textContent=t};
 function setBusy(b){busy=b;for(const i of['pick','look','make'])$(i).disabled=b}
@@ -1037,11 +1047,32 @@ async function build(){
   const kml=`<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${esc(title)}</name>\n<Style id="photo"><IconStyle><Icon><href>http://maps.google.com/mapfiles/kml/shapes/camera.png</href></Icon></IconStyle></Style>\n${k}</Folder>\n</Document></kml>`;
   return zip([['doc.kml',kml],...files]);
 }
+/* 手機存檔：iPhone 的內嵌瀏覽畫面不會處理一般下載，改用系統分享選單。
+   分享必須由使用者親自點按觸發，所以製作完要再按一次。 */
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(/Mac/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
+const PHONE=IOS||/Android/.test(navigator.userAgent);
+function download(b,n){const a=el('a',{href:URL.createObjectURL(b),download:n});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+function shareable(b,n){for(const type of['application/vnd.google-earth.kmz','application/zip','application/octet-stream']){const f=new File([b],n,{type});try{if(navigator.canShare?.({files:[f]}))return f}catch{}}return null}
+const SAFARI='請點右上角的指南針圖示，用 Safari 開啟這個網頁，再重新選照片製作。';
+let ready=null;
+function offer(b,n,size){
+  const f=shareable(b,n);ready={b,n,f};
+  $('oHead').textContent='KMZ 做好了，還沒存檔';$('oName').textContent=`${n}（${size}）`;$('oMsg').textContent='';
+  $('oShare').hidden=!f;$('oDown').className=f?'':'go';$('oDown').textContent=f?'改用下載':'下載';
+  $('oText').textContent=f?(IOS?'按「儲存或分享」，再選「儲存到檔案」，就能自己挑資料夾。也可以直接選 OneDrive 或 Google 地球。':'按「儲存或分享」，選擇要存放的 app。'):IOS?'這個畫面不支援儲存選單。可以先試「下載」；如果「檔案」裡找不到，'+SAFARI:'按「下載」，檔案會存到手機的「下載」資料夾。';
+  $('out').showModal();
+}
+async function share(){
+  const f=ready?.f;if(!f)return;$('oShare').disabled=true;
+  try{await navigator.share({files:[f]});dirty=false;$('oHead').textContent='已交給您選的位置';$('oMsg').textContent='如果剛才選的是「儲存到檔案」，請到您挑的資料夾查看。要再存一份，可以再按一次。'}
+  catch(e){$('oMsg').textContent=e.name==='AbortError'?'還沒有存檔。要儲存請再按一次「儲存或分享」。':'儲存選單打不開。'+(IOS?SAFARI:'請改用「改用下載」。')}
+  $('oShare').disabled=false;
+}
 async function make(){
   if(busy||!stops.length)return;setBusy(true);
-  try{const b=await build(),n=fileName(),a=el('a',{href:URL.createObjectURL(b),download:n});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);dirty=false;
-    const no=photos.filter(p=>!p.pos).length;
-    say(`已製作 ${n}（${(b.size/1048576).toFixed(1)} MB），請到「下載」資料夾找。用 Google 地球開啟就能看到照片。${no?`有 ${no} 張沒有位置，沒有放進去。`:''}`);
+  try{const n=fileName(),b=await build(),no=photos.filter(p=>!p.pos).length,size=`${(b.size/1048576).toFixed(1)} MB`,skip=no?`有 ${no} 張沒有位置，沒有放進去。`:'';
+    if(PHONE){say(skip);offer(b,n,size)}
+    else{download(b,n);dirty=false;say(`已製作 ${n}（${size}），請到「下載」資料夾找。用 Google 地球開啟就能看到照片。${skip}`)}
   }catch(e){say('製作失敗：'+e.message)}
   setBusy(false);scrollTo({top:0});
 }
@@ -1050,7 +1081,8 @@ $('pick').onclick=()=>$('file').click();
 $('file').onchange=e=>{add(e.target.files);e.target.value=''};
 $('look').onclick=lookup;$('make').onclick=make;
 $('trip').oninput=()=>{tripEdited=!!$('trip').value.trim();names()};
-$('dSave').onclick=saveOne;$('dAdj').onclick=openMap;$('dClose').onclick=()=>$('dlg').close();
+$('dSave').onclick=saveOne;$('dAdj').onclick=openMap;$('oShare').onclick=share;$('oDown').onclick=()=>{download(ready.b,ready.n);$('oMsg').textContent='已送出下載。請到「下載」資料夾確認有沒有檔案'+(IOS?'；找不到的話，'+SAFARI:'。')};$('oClose').onclick=()=>$('out').close();$('out').onclose=()=>{ready=null};
+$('inapp').hidden=!(IOS&&!shareable(new Blob(['x']),'a.kmz'));$('dClose').onclick=()=>$('dlg').close();
 $('dDel').onclick=()=>{URL.revokeObjectURL(current.url);photos=photos.filter(p=>p!==current);$('dlg').close();refresh()};
 addEventListener('dragover',e=>{e.preventDefault();$('drop').classList.add('over')});
 addEventListener('dragleave',e=>{if(!e.relatedTarget)$('drop').classList.remove('over')});
